@@ -3,6 +3,7 @@
 on:
   push:
     branches:
+      - integration/raj-coordinator-portal
       - main
   workflow_dispatch:
 

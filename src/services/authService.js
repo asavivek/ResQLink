@@ -44,13 +44,23 @@ function normalizeStatus(rawStatus) {
 }
 
 function extractRoleFromClaims(payload) {
+  const validRoles = Object.values(ROLES);
   const groups = payload?.['cognito:groups'];
-  if (Array.isArray(groups) && groups.length > 0) {
-    const matched = groups.find((g) => Object.values(ROLES).includes(g));
-    if (matched) return matched;
+  const normalizedGroups = Array.isArray(groups)
+    ? groups
+    : typeof groups === 'string'
+      ? groups.split(',')
+      : [];
+
+  for (const group of normalizedGroups) {
+    const candidate = String(group || '').trim().toUpperCase();
+    if (validRoles.includes(candidate)) {
+      return candidate;
+    }
   }
-  const customRole = payload?.['custom:role'];
-  if (customRole && Object.values(ROLES).includes(customRole)) {
+
+  const customRole = String(payload?.['custom:role'] || '').trim().toUpperCase();
+  if (customRole && validRoles.includes(customRole)) {
     return customRole;
   }
   return ROLES.CITIZEN;

@@ -5,16 +5,15 @@ import {
   isSafeInternalPath,
 } from '../utils/permissions';
 
-const GROQ_CHAT_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_AUDIO_ENDPOINT = 'https://api.groq.com/openai/v1/audio/transcriptions';
-const DEFAULT_GROQ_MODEL = 'llama-3.1-8b-instant';
-
+// Live Groq API calls are intentionally disabled in the browser so API keys
+// are never exposed via VITE_* variables or client-side bundles. Configure a
+// server-side backend proxy before re-enabling remote LLM or Whisper calls.
 export function getActiveGroqKey() {
-  return String(import.meta.env.VITE_GROQ_API_KEY || '').trim();
+  return '';
 }
 
 export function isGroqConfigured() {
-  return Boolean(getActiveGroqKey());
+  return false;
 }
 
 export function getAssistantRoleProfile({ isAuthenticated, user, currentPath = '/' } = {}) {
@@ -131,37 +130,11 @@ export function getAssistantRoleProfile({ isAuthenticated, user, currentPath = '
 }
 
 export async function transcribeAudioWithGroq(audioBlob, language = 'en') {
-  const groqKey = getActiveGroqKey();
-  if (!groqKey || !audioBlob) return null;
-
-  const mime = String(audioBlob.type || '').toLowerCase();
-  const ext = mime.includes('mp4')
-    ? 'mp4'
-    : mime.includes('ogg')
-    ? 'ogg'
-    : mime.includes('wav')
-    ? 'wav'
-    : 'webm';
-
-  const formData = new FormData();
-  formData.append('file', audioBlob, `voice-command.${ext}`);
-  formData.append('model', 'whisper-large-v3-turbo');
-  formData.append('language', ['en', 'ta', 'hi'].includes(language) ? language : 'en');
-  formData.append('response_format', 'json');
-
-  const response = await fetch(GROQ_AUDIO_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${groqKey}`,
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    throw new Error('Voice transcription request failed.');
-  }
-  const data = await response.json();
-  return String(data?.text || '').trim();
+  void audioBlob;
+  void language;
+  // Disabled client-side: voice transcription requires a server-side proxy
+  // so no third-party API credentials are ever shipped to the browser.
+  return null;
 }
 
 const SYSTEM_PROMPT = `You are the ResQLink AI Help Assistant inside the ResQLink disaster relief coordination website.
@@ -1054,86 +1027,10 @@ function buildFallbackResponse(rawMessage, context = {}) {
 }
 
 export async function askWebsiteAssistant({ message, history = [], context = {} }) {
-  const groqKey = getActiveGroqKey();
+  void history;
   const roleProfile = getAssistantRoleProfile(context);
 
-  if (!groqKey) {
-    return withAnythingElsePrompt(buildFallbackResponse(message, context), roleProfile);
-  }
-
-  const model =
-    String(import.meta.env.VITE_GROQ_MODEL || '').trim() || DEFAULT_GROQ_MODEL;
-
-  const recentTurns = history.slice(-6).map((item) => ({
-    role: item.sender === 'user' ? 'user' : 'assistant',
-    content: item.text,
-  }));
-
-  try {
-    const response = await fetch(GROQ_CHAT_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        max_tokens: 350,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          {
-            role: 'system',
-            content: `Current user context: path=${context.currentPath || '/'}, signedIn=${Boolean(
-              context.isAuthenticated
-            )}, activeRole=${roleProfile.roleKey}, name=${
-              context.user?.fullName || 'Anonymous'
-            }, theme=${context.themeMode || 'system'}, language=${
-              context.language || 'en'
-            }, pendingTopic=${context.pendingTopic || 'none'}.`,
-          },
-          ...recentTurns,
-          { role: 'user', content: String(message || '') },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      return withAnythingElsePrompt(buildFallbackResponse(message, context), roleProfile);
-    }
-
-    const payload = await response.json();
-    const rawContent = payload?.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      return withAnythingElsePrompt(buildFallbackResponse(message, context), roleProfile);
-    }
-
-    const parsed = JSON.parse(rawContent);
-    const navTarget = sanitizeNavigatePath(parsed.navigateTo, context.user);
-    const pending =
-      typeof parsed.pendingTopic === 'string' ? parsed.pendingTopic : null;
-    const rawResult = {
-      reply:
-        typeof parsed.reply === 'string' && parsed.reply.trim()
-          ? parsed.reply.trim()
-          : buildFallbackResponse(message, context).reply,
-      navigateTo: navTarget,
-      navigateLabel:
-        typeof parsed.navigateLabel === 'string' ? parsed.navigateLabel : null,
-      pendingTopic: pending,
-      autoClose:
-        typeof parsed.autoClose === 'boolean'
-          ? parsed.autoClose
-          : Boolean(navTarget || parsed.action),
-      action:
-        parsed.action && typeof parsed.action === 'object' ? parsed.action : null,
-      quickReplies: Array.isArray(parsed.quickReplies)
-        ? parsed.quickReplies.slice(0, 4)
-        : [],
-    };
-    return withAnythingElsePrompt(rawResult, roleProfile);
-  } catch {
-    return withAnythingElsePrompt(buildFallbackResponse(message, context), roleProfile);
-  }
+  // Remote Groq chat calls are disabled in the browser to prevent API key
+  // exposure. Use the role-aware local assistant until a backend proxy exists.
+  return withAnythingElsePrompt(buildFallbackResponse(message, context), roleProfile);
 }

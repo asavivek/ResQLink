@@ -204,98 +204,19 @@ describe('SiteAssistant (Compact AI Icon, Ask-First, 10s Auto-Hide & Reset)', ()
     ).toBeInTheDocument();
   });
 
-  it('immediately uses Groq Whisper recording when SpeechRecognition is blocked in Brave without asking user for a key', async () => {
+  it('does not call Groq directly or expose VITE_GROQ_API_KEY even when set in env', async () => {
     const user = userEvent.setup();
     vi.stubEnv('VITE_GROQ_API_KEY', 'gsk_env_configured_key');
-    let activeRecognition = null;
-    let activeRecorder = null;
-
-    class BlockedSpeechRecognition {
-      constructor() {
-        this.onstart = null;
-        this.onresult = null;
-        this.onerror = null;
-        this.onend = null;
-        activeRecognition = this;
-      }
-      start = vi.fn(() => {
-        this.onerror?.({ error: 'network' });
-        this.onend?.();
-      });
-      stop = vi.fn();
-      abort = vi.fn();
-    }
-
-    const mockTrackStop = vi.fn();
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn(async () => ({
-          getTracks: () => [{ stop: mockTrackStop }],
-        })),
-      },
-    });
-
-    class MockMediaRecorder {
-      constructor() {
-        this.mimeType = 'audio/webm';
-        this.ondataavailable = null;
-        this.onstop = null;
-        activeRecorder = this;
-      }
-      static isTypeSupported = vi.fn(() => true);
-      start = vi.fn();
-      stop = vi.fn(() => {
-        this.ondataavailable?.({ data: new Blob(['voice-bytes'], { type: 'audio/webm' }) });
-        this.onstop?.();
-      });
-    }
-    window.MediaRecorder = MockMediaRecorder;
-    window.SpeechRecognition = BlockedSpeechRecognition;
-
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      if (String(url).includes('/audio/transcriptions')) {
-        return {
-          ok: true,
-          json: async () => ({ text: 'How does ResQLink work?' }),
-        };
-      }
-      return {
-        ok: true,
-        json: async () => ({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  reply: 'Opening How ResQLink works.',
-                  navigateTo: '/how-it-works',
-                  navigateLabel: 'How it works',
-                  pendingTopic: 'anything_else',
-                  autoClose: true,
-                  action: null,
-                  quickReplies: [],
-                }),
-              },
-            },
-          ],
-        }),
-      };
-    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     renderApp('/');
     await user.click(screen.getByRole('button', { name: /Open voice and text website guide/i }));
-    await user.click(screen.getByRole('button', { name: /Speak command/i }));
+    const input = screen.getByLabelText(/Ask the website guide/i);
+    await user.type(input, 'How does ResQLink work?{enter}');
 
-    expect(activeRecognition).not.toBeNull();
-    expect(screen.queryByLabelText(/Enable Whisper mic/i)).toBeNull();
     expect(screen.queryByText(/VITE_GROQ_API_KEY/i)).toBeNull();
-    expect(await screen.findByText(/Recording audio\.\.\. tap mic again to send/i)).toBeInTheDocument();
-    expect(activeRecorder).not.toBeNull();
-
-    await user.click(screen.getByRole('button', { name: /Stop voice command/i }));
-    expect(await screen.findByRole('heading', { name: /How ResQLink coordinates aid/i })).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenCalled();
-    expect(mockTrackStop).toHaveBeenCalled();
+    expect(screen.queryByText(/gsk_env_configured_key/i)).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('immediately cancels spoken speech synthesis when closing via either X cross button', async () => {

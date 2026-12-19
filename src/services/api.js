@@ -20,6 +20,7 @@ export function normalizeApiError(error) {
       code: data?.code || `HTTP_${status}`,
       message:
         data?.message ||
+        data?.error ||
         'The service could not complete this request. Try again shortly.',
       details: data?.details || null,
     };

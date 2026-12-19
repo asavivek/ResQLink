@@ -42,26 +42,139 @@ export function mapBackendAiSummary(raw) {
   };
 }
 
+const FRONTEND_TO_BACKEND_CATEGORY = {
+  MEDICAL: 'medical',
+  FOOD: 'food',
+  SHELTER: 'shelter',
+  FLOOD_RESCUE: 'rescue',
+  FIRE: 'rescue',
+  MISSING_PERSON: 'rescue',
+  OTHER: 'rescue',
+  TRANSPORTATION: 'transport',
+};
+
+const BACKEND_TO_FRONTEND_CATEGORY = {
+  medical: 'MEDICAL',
+  food: 'FOOD',
+  shelter: 'SHELTER',
+  rescue: 'FLOOD_RESCUE',
+  transport: 'TRANSPORTATION',
+};
+
+const FRONTEND_TO_BACKEND_PRIORITY = {
+  CRITICAL: 'critical',
+  HIGH: 'high',
+  MEDIUM: 'medium',
+  NORMAL: 'low',
+  LOW: 'low',
+};
+
+const BACKEND_TO_FRONTEND_PRIORITY = {
+  critical: 'CRITICAL',
+  high: 'HIGH',
+  medium: 'MEDIUM',
+  low: 'NORMAL',
+};
+
+const BACKEND_TO_FRONTEND_STATUS = {
+  pending: 'SUBMITTED',
+  assigned: 'ASSIGNED',
+  accepted: 'ACCEPTED',
+  en_route: 'EN_ROUTE',
+  in_progress: 'IN_PROGRESS',
+  resolved: 'RESOLVED',
+  escalated: 'ESCALATED',
+};
+
+export function toBackendEmergencyPayload(payload = {}) {
+  const rawCategory = String(payload.category || '').trim();
+  const category =
+    FRONTEND_TO_BACKEND_CATEGORY[rawCategory.toUpperCase()] ||
+    rawCategory.toLowerCase();
+
+  const rawPriority = String(payload.priority || 'medium').trim();
+  const priority =
+    FRONTEND_TO_BACKEND_PRIORITY[rawPriority.toUpperCase()] ||
+    rawPriority.toLowerCase();
+
+  const latitude =
+    typeof payload.latitude === 'number'
+      ? payload.latitude
+      : typeof payload.coordinates?.lat === 'number'
+        ? payload.coordinates.lat
+        : null;
+
+  const longitude =
+    typeof payload.longitude === 'number'
+      ? payload.longitude
+      : typeof payload.coordinates?.lng === 'number'
+        ? payload.coordinates.lng
+        : null;
+
+  const requiredSkills = Array.isArray(payload.requiredSkills)
+    ? payload.requiredSkills
+    : Array.isArray(payload.requiredAssistance)
+      ? payload.requiredAssistance
+      : [];
+
+  return {
+    category,
+    priority,
+    description: String(payload.description || '').trim(),
+    latitude,
+    longitude,
+    requiredSkills,
+    preferredLanguage: payload.preferredLanguage || null,
+  };
+}
+
 export function mapBackendEmergency(raw) {
   if (!raw) return null;
+  const record = raw.emergency && typeof raw.emergency === 'object' ? raw.emergency : raw;
+
+  const rawCategory = String(record.category || '');
+  const category =
+    BACKEND_TO_FRONTEND_CATEGORY[rawCategory.toLowerCase()] || rawCategory;
+
+  const rawPriority = String(record.priority || '');
+  const priority =
+    BACKEND_TO_FRONTEND_PRIORITY[rawPriority.toLowerCase()] || rawPriority;
+
+  const rawStatus = String(record.status || '');
+  const status =
+    BACKEND_TO_FRONTEND_STATUS[rawStatus.toLowerCase()] || rawStatus;
+
+  const coordinates =
+    record.coordinates ||
+    (typeof record.latitude === 'number' && typeof record.longitude === 'number'
+      ? { lat: record.latitude, lng: record.longitude }
+      : null);
+
   return {
-    id: raw.id,
-    category: raw.category,
-    priority: raw.priority,
-    status: raw.status,
-    locality: raw.locality || '',
-    address: raw.address || '',
-    coordinates: raw.coordinates || null,
-    affectedCount: raw.affectedCount ?? 1,
-    description: raw.description || '',
-    requiredAssistance: Array.isArray(raw.requiredAssistance) ? raw.requiredAssistance : [],
-    preferredLanguage: raw.preferredLanguage || 'en',
-    attachmentKey: raw.attachmentKey || null,
-    assignedVolunteer: raw.assignedVolunteer || null,
-    coordinatorContact: raw.coordinatorContact || null,
-    aiSummary: mapBackendAiSummary(raw),
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
+    id: record.id || record.emergencyId,
+    category,
+    priority,
+    status,
+    locality: record.locality || '',
+    address: record.address || '',
+    coordinates,
+    affectedCount: record.affectedCount ?? 1,
+    description: record.description || '',
+    requiredAssistance: Array.isArray(record.requiredAssistance)
+      ? record.requiredAssistance
+      : Array.isArray(record.requiredSkills)
+        ? record.requiredSkills
+        : [],
+    preferredLanguage: record.preferredLanguage || 'en',
+    attachmentKey: record.attachmentKey || null,
+    assignedVolunteer: record.assignedVolunteer || null,
+    coordinatorContact: record.coordinatorContact || null,
+    aiSummary: mapBackendAiSummary(record),
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt || record.createdAt,
+    ...(typeof raw.candidateCount === 'number' ? { candidateCount: raw.candidateCount } : {}),
+    ...(Array.isArray(raw.candidates) ? { candidates: raw.candidates } : {}),
+    ...(raw.dispatchStatus ? { dispatchStatus: raw.dispatchStatus } : {}),
   };
 }
 
@@ -73,7 +186,7 @@ export const emergencyService = {
       emergencyCache.set(created.id, created);
       return created;
     }
-    const { data } = await api.post('/emergencies', payload);
+    const { data } = await api.post('/emergencies', toBackendEmergencyPayload(payload));
     const mapped = mapBackendEmergency(data);
     if (mapped?.id) emergencyCache.set(mapped.id, mapped);
     return mapped;

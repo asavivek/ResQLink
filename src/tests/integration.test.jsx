@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
 import { EmergencyMap } from '../components/maps/EmergencyMap';
 import { AuthProvider } from '../context/AuthContext';
@@ -35,6 +35,16 @@ function renderAs(path, user) {
 }
 
 describe('Phase 4 Integration', () => {
+  beforeAll(() => {
+    if (typeof window !== 'undefined' && !window.ResizeObserver) {
+      window.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    }
+  });
+
   beforeEach(() => {
     clearAllClientSessionData();
     resetMockEmergencies();
@@ -115,15 +125,17 @@ describe('Phase 4 Integration', () => {
     expect(screen.getByText('V')).toBeInTheDocument();
   });
 
-  it('wires Volunteer, Coordinator, and Admin placeholder consoles to role-scoped services', async () => {
+  it('wires Volunteer portal and Coordinator/Admin placeholder consoles to role-scoped services', async () => {
     const { unmount: u1 } = renderAs('/volunteer/dashboard', VOLUNTEER);
-    const volText = await screen.findByText(/Service check OK/i);
-    expect(volText.textContent).toMatch(/Assigned tasks visible to account: 3/i);
+    await screen.findByRole('heading', { name: 'Volunteer assignments' });
+    await screen.findByText('RSQ1099');
+    await screen.findByText('RSQ1042');
     u1();
 
     const { unmount: u2 } = renderAs('/coordinator/dashboard', COORDINATOR);
-    const coordText = await screen.findByText(/Service check OK/i);
-    expect(coordText.textContent).toMatch(/Queue items visible to coordinator: 4/i);
+    await screen.findByRole('heading', { name: /Coordinator Dispatch Console/i });
+    const coordCount = await screen.findByText(/4 of 4 requests/i);
+    expect(coordCount).toBeInTheDocument();
     u2();
 
     const { unmount: u3 } = renderAs('/admin/dashboard', ADMIN);

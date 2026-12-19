@@ -165,10 +165,21 @@ const SEEDED_EMERGENCIES = [
 
 const POST_ACCEPT_STATUSES = new Set(['ACCEPTED', 'EN_ROUTE', 'IN_PROGRESS', 'RESOLVED']);
 
-let emergencyStore = [...SEEDED_EMERGENCIES];
+function cloneEmergency(record) {
+  return {
+    ...record,
+    coordinates: record.coordinates ? { ...record.coordinates } : null,
+    assignedVolunteer: record.assignedVolunteer ? { ...record.assignedVolunteer } : null,
+    timeline: Array.isArray(record.timeline)
+      ? record.timeline.map((step) => ({ ...step }))
+      : [],
+  };
+}
+
+let emergencyStore = SEEDED_EMERGENCIES.map(cloneEmergency);
 
 export function resetMockEmergencies() {
-  emergencyStore = [...SEEDED_EMERGENCIES];
+  emergencyStore = SEEDED_EMERGENCIES.map(cloneEmergency);
 }
 
 function projectForCitizen(record) {
@@ -280,7 +291,125 @@ export const mockEmergencyStore = {
       .map(projectForVolunteer);
   },
 
+  listHistoryForVolunteer(volunteerId) {
+    return emergencyStore
+      .filter(
+        (item) =>
+          item.assignedVolunteer?.id === volunteerId && item.status === 'RESOLVED'
+      )
+      .map((item) => ({
+        ...projectForVolunteer(item),
+        completedAt: item.updatedAt,
+      }));
+  },
+
+  respondForVolunteer(volunteerId, assignmentId, decision, reason = '') {
+    const idx = emergencyStore.findIndex(
+      (item) => item.id === assignmentId && item.assignedVolunteer?.id === volunteerId
+    );
+    if (idx === -1) {
+      throw new Error('Assignment not found for this volunteer.');
+    }
+    const current = emergencyStore[idx];
+    if (current.status !== 'ASSIGNED') {
+      throw new Error('This assignment offer has already been processed.');
+    }
+
+    const now = new Date().toISOString();
+    if (decision === 'ACCEPT') {
+      const updated = {
+        ...current,
+        status: 'ACCEPTED',
+        updatedAt: now,
+        timeline: [
+          ...(current.timeline || []),
+          {
+            status: 'ACCEPTED',
+            timestamp: now,
+            note: 'Responder confirmed availability and accepted assignment.',
+          },
+        ],
+      };
+      emergencyStore[idx] = updated;
+      return {
+        assignmentId: updated.id,
+        ...projectForVolunteer(updated),
+      };
+    }
+
+    const declineNote = reason ? `Volunteer declined: ${reason}` : 'Volunteer declined assignment offer.';
+    const declined = {
+      ...current,
+      status: 'MATCHING',
+      assignedVolunteer: null,
+      updatedAt: now,
+      timeline: [
+        ...(current.timeline || []),
+        {
+          status: 'MATCHING',
+          timestamp: now,
+          note: declineNote,
+        },
+      ],
+    };
+    emergencyStore[idx] = declined;
+    return {
+      assignmentId: current.id,
+      decision: 'DECLINE',
+      status: 'DECLINED',
+      updatedAt: now,
+    };
+  },
+
+  updateStatusForVolunteer(volunteerId, assignmentId, toStatus, note = '') {
+    const idx = emergencyStore.findIndex(
+      (item) => item.id === assignmentId && item.assignedVolunteer?.id === volunteerId
+    );
+    if (idx === -1) {
+      throw new Error('Assignment not found for this volunteer.');
+    }
+    const current = emergencyStore[idx];
+    const now = new Date().toISOString();
+    const defaultNoteMap = {
+      EN_ROUTE: 'Responder departed for incident site.',
+      IN_PROGRESS: 'Responder arrived on site and started assistance.',
+      RESOLVED: 'Responder marked assistance completed.',
+    };
+    const updated = {
+      ...current,
+      status: toStatus,
+      updatedAt: now,
+      timeline: [
+        ...(current.timeline || []),
+        {
+          status: toStatus,
+          timestamp: now,
+          note: note.trim() || defaultNoteMap[toStatus] || `Status updated to ${toStatus}.`,
+        },
+      ],
+    };
+    emergencyStore[idx] = updated;
+    return {
+      assignmentId: updated.id,
+      ...projectForVolunteer(updated),
+    };
+  },
+
   listAllForCoordinator() {
     return emergencyStore.map((item) => ({ ...item }));
+  },
+
+  updateForCoordinator(emergencyId, patchFn) {
+    let updatedRecord = null;
+    emergencyStore = emergencyStore.map((item) => {
+      if (item.id !== emergencyId) return item;
+      const next = patchFn({
+        ...item,
+        timeline: Array.isArray(item.timeline) ? [...item.timeline] : [],
+      });
+      updatedRecord = next;
+      return next;
+    });
+    return updatedRecord ? { ...updatedRecord } : null;
   },
 };

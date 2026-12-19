@@ -1,114 +1,202 @@
-# ResQLink Frontend
+# ResQLink — Community Emergency Response & Coordination Platform
 
-Frontend application for ResQLink (Real-Time Volunteer-to-Need Matching and Emergency Response Platform).
-ResQLink is an independent volunteer coordination platform.
+**WeMakeDevs AWS Winter Hacks 2026 | Team Edge Triggered**
 
-## Setup and Commands
+ResQLink is a unified disaster response and emergency coordination web application connecting **citizens**, **vetted volunteers**, and **emergency coordinators** on a single React + AWS Serverless architecture.
 
-```bash
-npm install
-npm run dev
-npm run test:roles
-npm run audit:design
-npm run build
+> **Important Deployment Note:** Source code for the AWS SAM backend (`backend/`) is implemented and unit-tested (62/62 passing), but **no AWS resources are currently deployed**. When `VITE_USE_MOCKS=true` (or Cognito env vars are omitted), the frontend runs cleanly in offline mock mode for local development and hackathon demonstration.
+
+---
+
+## Problem Statement
+
+During urban floods, cyclones, medical emergencies, and other disasters, affected citizens often struggle to reach overloaded helplines, while verified community volunteers and zone coordinators lack a shared real-time intake, matching, and dispatch workflow.
+
+## Solution
+
+ResQLink provides role-separated portals backed by a Python/AWS SAM serverless backend:
+
+- **Citizen Portal** — Emergency reporting (GPS capture or manual address), category/urgency selection, live status tracking, and request history.
+- **Volunteer Portal** — Incoming assignment offers (with privacy-locked address/contact until accepted), accept/decline workflow, active mission progression (`EN_ROUTE` → `IN_PROGRESS` → `RESOLVED`), availability management, skills/profile editing, and task history.
+- **Coordinator Portal** — Dispatch console with KPIs, Recharts analytics, interactive emergency map, critical alerts panel, activity feed, resource allocation, escalations, and volunteer management.
+- **Admin Portal** — Role-protected placeholder ready for future backend administration endpoints.
+- **AWS Serverless Backend (`backend/`)** — Python 3.12 Lambda handlers, API Gateway REST API, Cognito User Pool authorizers, DynamoDB tables with GSIs, volunteer matching algorithm (Haversine distance + weighted scoring), and atomic `transact_write_items` assignment workflows.
+
+---
+
+## System Architecture
+
+```text
+React 18 + Vite + Tailwind (Citizen | Volunteer | Coordinator | Admin)
+        │  Amplify v6 (Cognito JWT) + Axios API Adapters
+        ▼
+Amazon API Gateway (REST, stage: dev, CognitoAuthorizer)
+        │
+        ▼
+AWS Lambda (Python 3.12)
+  ├── EmergencyFunction           (POST /emergencies)
+  ├── VolunteerFunction           (POST /volunteers)
+  ├── CoordinatorFunction         (/coordinator/volunteers/*, /assign)
+  └── VolunteerAssignmentFunction (/volunteer/assignments/{id}/accept|reject)
+        │
+        ▼
+Amazon DynamoDB (PAY_PER_REQUEST)
+  ├── ResQLink-Emergencies  (GSI: StatusCreatedAtIndex)
+  ├── ResQLink-Volunteers   (GSI: AvailabilityIndex)
+  └── ResQLink-Assignments  (GSIs: EmergencyAssignmentsIndex, VolunteerAssignmentsIndex)
 ```
 
-Copy `.env.example` to `.env` for local development. With `VITE_USE_MOCKS=true` (or when Cognito variables are unset), authentication uses `src/services/mocks/mockAuth.js` behind `src/services/authService.js`.
+---
 
-## Backend Handoff
+## Technology Stack
 
-All backend endpoints, Cognito claims, visibility projections, error envelopes, S3 presign rules, and open questions for Vivek are documented in [BACKEND_HANDOFF.md](./BACKEND_HANDOFF.md). Do not duplicate endpoint contracts elsewhere.
+- **Frontend:** React 18, Vite 7, Tailwind CSS 3, React Router 6, React Hook Form + Zod, Axios, AWS Amplify v6, MapLibre GL, Recharts 3, Lucide Icons, multilingual i18n (`en`, `ta`, `hi`).
+- **Backend:** Python 3.12, Boto3, AWS SAM (`backend/template.yaml`).
+- **AWS Services (defined in IaC, not yet deployed):** API Gateway, AWS Lambda, Amazon Cognito, Amazon DynamoDB.
+- **Testing:** Pytest (backend), Vitest + React Testing Library + JSDOM (frontend).
 
-## AWS Amplify Deployment
+---
 
-Deployment build configuration is in [amplify.yml](./amplify.yml) and the full pre-release checklist is in [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md):
-- **Build command**: `npm run build`
-- **Output directory**: `dist`
-- **SPA Rewrite rule**: Rewrite non-asset paths (`</^[^.]+$|\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json)$)([^.]+$)/>`) to `/index.html` (`200`).
+## Directory Structure
 
-## Role Separation and Access Control
+```text
+.
+├── backend/
+│   ├── src/
+│   │   ├── app.py                   # Lambda handlers
+│   │   └── services/                # Auth, emergency, matching, volunteer, coordinator, DynamoDB
+│   ├── tests/                       # 62 pytest unit tests
+│   ├── template.yaml                # AWS SAM template (API Gateway, Lambda, Cognito, DynamoDB)
+│   ├── requirements.txt
+│   └── .env.example
+├── docs/
+│   ├── INTEGRATION_AUDIT.md
+│   ├── API_CONTRACT.md
+│   ├── LOCAL_SETUP.md
+│   └── INTEGRATION_STATUS.md
+├── src/
+│   ├── components/                  # Shared UI, layouts, maps, assistant
+│   ├── context/                     # AuthContext, ThemeContext, HelplineContext
+│   ├── pages/
+│   │   ├── public/                  # Landing & informational pages
+│   │   ├── citizen/                 # Citizen portal (Roshan)
+│   │   ├── volunteer/               # Volunteer portal (Hector)
+│   │   ├── coordinator/             # Coordinator portal, maps, charts (Raj)
+│   │   └── admin/                   # Admin placeholder
+│   ├── services/                    # API client, Cognito auth, contract adapters, mocks
+│   └── tests/                       # 12 Vitest test files (56 tests)
+├── .env.example
+└── package.json
+```
 
-Frontend route guards and `can()` checks are a **UX layer only**. The backend (API Gateway authorizer and Lambda handlers) must enforce role, account status, and resource ownership on every API endpoint.
+---
 
-### Role Matrix
+## Implemented Backend Endpoints vs. Mock-Only Features
 
-| Role | Entry Point | Portal Shell | Allowed Capabilities | Explicitly Forbidden |
-| --- | --- | --- | --- | --- |
-| `CITIZEN` | `/login` | `CitizenLayout` (`CITIZEN PORTAL`) | `emergency:create`, `emergency:read_own`, `history:read_own`, `notification:read_own`, `support:contact` | Other citizens' requests, queue, dispatch, status transitions, user management |
-| `VOLUNTEER` | `/login` | `VolunteerLayout` (`VOLUNTEER PORTAL`) | `volunteer:profile_edit`, `volunteer:toggle_availability`, `assignment:respond`, `assignment:update_status`, `volunteer:history_read` | Reporting emergencies as volunteer, full queue, other volunteers, reassignment, escalation, citizen contact before acceptance |
-| `COORDINATOR` | `/staff/login` | `CoordinatorLayout` (`COORDINATION DESK`) | `emergency:read_all`, `emergency:review`, `emergency:set_priority`, `assignment:manage`, `emergency:escalate`, `resource:allocate`, `volunteer:read_available`, `assignment:confirm_resolved` | User/role management, platform config, creating citizen reports unless phone-intake feature is added |
-| `ADMIN` | `/staff/login` | `AdminLayout` (`ADMINISTRATION`) | `user:manage`, `user:set_role`, `platform:config`, `audit:read` | Operational dispatch screens, queue review, emergency status changes, volunteer assignment |
+### Implemented & Connected in `backend/template.yaml` (8 routes)
 
-### Route Table
+| Method | Route | Auth |
+|--------|-------|------|
+| `POST` | `/emergencies` | Public citizen intake |
+| `POST` | `/volunteers` | `CognitoAuthorizer` |
+| `GET` | `/coordinator/volunteers/pending` | `CognitoAuthorizer` + `coordinator` group |
+| `POST` | `/coordinator/volunteers/{volunteerId}/approve` | `CognitoAuthorizer` + `coordinator` group |
+| `PATCH` | `/coordinator/volunteers/{volunteerId}/availability` | `CognitoAuthorizer` + `coordinator` group |
+| `POST` | `/coordinator/emergencies/{emergencyId}/assign` | `CognitoAuthorizer` + `coordinator` group |
+| `POST` | `/volunteer/assignments/{assignmentId}/accept` | `CognitoAuthorizer` + `cognitoSub` check |
+| `POST` | `/volunteer/assignments/{assignmentId}/reject` | `CognitoAuthorizer` + `cognitoSub` check |
 
-- Public (`PublicLayout`): `/`, `/login` (Citizen & Volunteer), `/register` (Citizen & Volunteer only), `/staff/login` (Coordinator & Admin only), `/forgot-password`
-- Citizen (`CitizenLayout`, `CITIZEN` only): `/citizen/dashboard`, `/citizen/report`, `/citizen/track`, `/citizen/track/:id`, `/citizen/history`, `/citizen/support`
-- Volunteer (`VolunteerLayout`, `VOLUNTEER` only): `/volunteer/dashboard`, `/volunteer/availability`, `/volunteer/profile`, `/volunteer/history`
-- Coordinator (`CoordinatorLayout`, `COORDINATOR` only): `/coordinator/dashboard`, `/coordinator/map`, `/coordinator/volunteers`, `/coordinator/resources`, `/coordinator/escalations`
-- Admin (`AdminLayout`, `ADMIN` only): `/admin/dashboard`, `/admin/approvals`, `/admin/platform`, `/admin/audit`
+### Currently Mock-Only (Gated Behind `VITE_USE_MOCKS=true`)
 
-### How `can()` Works
+The following endpoints are referenced by frontend services for UI demonstration but are **not yet implemented** in `backend/`:
+- Citizen reads: `GET /users/me`, `GET /emergencies/my`, `GET /emergencies/{id}`, `GET /emergencies/{id}/timeline`
+- Volunteer reads/updates: `GET/PUT /volunteer/profile`, `GET /volunteer/assignments`, `PATCH /volunteer/assignments/{id}/status`, `GET /volunteer/assignments/history`
+- Coordinator dashboard/analytics: `GET /coordinator/emergencies`, `PATCH /coordinator/emergencies/{id}/status|priority`, `POST /coordinator/emergencies/{id}/escalate|resources`, `GET /coordinator/volunteers`, `PATCH /coordinator/volunteers/{id}`, `GET /coordinator/alerts`, `POST /coordinator/alerts/{id}/acknowledge|escalate`, `GET /coordinator/resources`, `GET /coordinator/analytics/summary`
+- Admin, notifications, and S3 presigned uploads.
 
-1. `src/utils/permissions.js` is the single source of truth for permissions, route rules, and navigation (`NAV_BY_ROLE`).
-2. Components call `can(user, 'permission:name')` rather than inline `role ===` comparisons (enforced by `npm run audit:design`).
-3. Services (`emergencyService.js`, `assignmentService.js`, `dispatchService.js`, `adminService.js`) call `assertPermission(user, ...)` before any network or mock call, throwing `ForbiddenError` if unauthorized.
-4. Status transitions are governed by `STATUS_TRANSITIONS` in `src/utils/constants.js` and checked via `canTransitionStatus(user, fromStatus, toStatus)`.
+See [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) for full details.
 
-### Adding a New Route or Navigation Item
+---
 
-1. Register any new permission string in `ROLE_PERMISSIONS` inside `src/utils/permissions.js` (submit a PR to Roshan if adding permissions for Volunteer or Coordinator modules).
-2. Add the item `{ to, label, permission }` under the matching role in `NAV_BY_ROLE` inside `src/utils/permissions.js`. Navigation renders automatically only when `can(user, item.permission)` returns `true`.
-3. Add the `<Route>` inside the matching role block in `src/App.jsx` wrapped by `<ProtectedRoute allowedRoles={[ROLES.YOUR_ROLE]}>`.
+## Local Setup & Installation
 
-### Dev-Only Mock Role Switcher
+### Frontend
 
-When running locally (`import.meta.env.DEV && VITE_USE_MOCKS === 'true'`), `/login` and `/staff/login` load a collapsed `Dev: mock accounts` button in the bottom-left corner (`src/components/dev/DevMockAccountDrawer.jsx`):
-- `/login` lists only Citizen and Volunteer mock users from `src/services/mocks/mockUsers.js`.
-- `/staff/login` lists only Coordinator and Admin mock users.
-- Production builds (`npm run build`) strip this drawer completely.
+```powershell
+npm ci
+Copy-Item .env.example .env
+npm run dev
+```
 
-## Team Integration Rules
+### Backend (Python 3.12)
 
-- **Roshan**: Shared design system, role shells, landing page, auth UI, Citizen Portal, permissions & frontend infrastructure.
-- **Hector**: Volunteer module (`src/pages/volunteer/`).
-- **Raj**: Coordinator module (`src/pages/coordinator/`).
-- **Vivek**: Backend, AWS infrastructure, Cognito, matching engine.
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt pytest
+Copy-Item .env.example .env
+```
 
-Mandatory rules for Hector and Raj:
-1. Build pages inside `VolunteerLayout` or `CoordinatorLayout` and reuse `src/components/common/*` with custom Tailwind tokens only.
-2. Register new permissions in `src/utils/permissions.js` via PR to Roshan; never write inline `role ===` checks in components or pages.
-3. Never import files across `pages/citizen`, `pages/volunteer`, `pages/coordinator`, or `pages/admin` (enforced by `eslint.config.js` and `npm run audit:design`).
-4. Run both `npm run test:roles` and `npm run audit:design` before opening a pull request.
-5. Never commit `.env` or AWS credentials.
+See [docs/LOCAL_SETUP.md](./docs/LOCAL_SETUP.md) for full setup instructions.
 
-## Design System and References
+---
 
-All UI follows `DESIGN_BRIEF.md` and is enforced by `npm run audit:design`:
-- **Humanitarian & civic UX patterns**: Clean mobile-first reporting, honest product-fact bands, segmented tabs, interactive diagrams, WCAG 2.2 AA contrast, GOV.UK form validation and Error Summary patterns.
-- **Libraries**: React 18 (MIT), Vite (MIT), Tailwind CSS (MIT), React Router (MIT), Axios (MIT), React Hook Form (MIT), Zod (MIT), Lucide React (ISC), self-hosted `@fontsource` families (`Archivo`, `Atkinson Hyperlegible Next`, `JetBrains Mono`, `Noto Sans Tamil`, `Noto Sans Devanagari`), Vitest / React Testing Library (MIT, devDependencies).
+## Environment Variables
 
-## Shared Component Library Props
+### Frontend (`.env.example`)
+- `VITE_API_URL` — Deployed API Gateway base URL (leave empty in mock mode).
+- `VITE_AWS_REGION` — AWS region (e.g. `ap-south-1`).
+- `VITE_COGNITO_USER_POOL_ID` — Cognito User Pool ID.
+- `VITE_COGNITO_CLIENT_ID` — Cognito App Client ID (public client, no secret).
+- `VITE_USE_MOCKS` — `true` for offline mock mode, `false` for live API + Cognito.
+- `VITE_MAP_NAME`, `VITE_MAP_API_KEY` — Optional Amazon Location Service map configuration.
 
-Core components live in `src/components/common/` and use custom ResQLink design tokens exclusively:
-- `Button`: `{ variant: 'primary' | 'danger' | 'navy' | 'outline' | 'secondary' | 'ghost', size: 'sm' | 'md' | 'lg', loading, disabled, fullWidth, type }` (`primary`/`danger` are `#D7263D` rescue-red; `navy` is `#0B1B2E`).
-- `Input` / `Select` / `Textarea`: `{ id, label, hint, error, required, disabled, ... }`.
-- `Chip`: `{ tone: 'neutral' | 'white' | 'red' | 'amber' | 'sun' | 'leaf' | 'teal' | 'navy', selected, onClick, icon }`.
-- `Tabs`: `{ items: [{ id, label, content }], activeId, onChange, label }` (arrow keys, Home/End, swipe).
-- `Accordion`: `{ items: [{ id, title, content }], defaultOpenId }`.
-- `Modal` / `Drawer`: `{ isOpen, onClose, title, children, footer? }` (`Drawer` adds `side: 'left' | 'right'`).
-- `Toast`: `{ message, tone: 'info' | 'success' | 'warning' | 'error', onDismiss }`.
-- `Skeleton` / `Loader`: `{ lines }` / `{ label, fullScreen }`.
-- `StatCounter`: `{ value, suffix, label }` (scroll count-up when motion is enabled).
-- `Section`: `{ id, band: 'paper' | 'white' | 'sand' | 'navy', overline, heading, subtext, headerAction, headerAlign }`.
-- `Photo`: `{ slot, ratio: '16/9' | '4/3' | '1/1' | '3/2', alt, rounded, compact }` (mapped via `src/config/photoSlots.js` and documented in `PHOTO_SHOTLIST.md`).
-- `StoryCard` / `TestimonialSlider`: `{ stories, sampleBadge }`.
-- `Timeline` / `StatusTracker`: `{ items }` (9 statuses) / `{ currentStatus }` (5 grouped stages).
-- `StatusBadge` / `PriorityTag`: `{ status, compact }` / `{ priority, showBar }`.
-- `CategoryTile` / `UrgencyButton` / `Stepper`: `{ code, label, hint, to, selected, onClick }` / `{ code, label, description, selected, onClick }` / `{ value, onChange, min, max, label }`.
-- `EmptyState`: `{ title, description, action, variant: 'no-requests' | 'no-notifications' | 'no-results' | 'offline' | '404' | '403' | 'pending' }`.
+> **Security:** Never place Groq or other private API keys in `VITE_*` variables. Client-side Groq calls have been removed from `src/services/assistantService.js`.
 
-## Localization Notice
+### Backend (`backend/.env.example`)
+- `AWS_DEFAULT_REGION` (default `ap-south-1`)
+- `EMERGENCIES_TABLE`, `VOLUNTEERS_TABLE`, `ASSIGNMENTS_TABLE`
+- `DYNAMODB_ENDPOINT_URL` (empty for AWS, `http://localhost:8000` for DynamoDB Local)
 
-UI copy lives in `src/i18n/en.js`, `src/i18n/ta.js`, and `src/i18n/hi.js`:
-- **English (`en`)**: Verified editorial copy within strict landing text-budget limits.
-- **Tamil (`ta`) & Hindi (`hi`)**: Machine-translated — **needs native review** before public launch.
+---
+
+## Testing & Verification
+
+### Backend Tests
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest -q
+```
+Verified baseline: **`62 passed`**
+
+### Frontend Tests
+```powershell
+npx vitest run --maxWorkers=2 --testTimeout=15000
+```
+Verified baseline: **`12 test files passed, 56 tests passed`**
+
+### Production Build
+```powershell
+npm run build
+```
+Verified baseline: **Clean Vite production build (`dist/`)**
+
+---
+
+## Team Contributions (Team Edge Triggered)
+
+- **Vivek Patel (`asavivek`)** — Python AWS Lambda backend, DynamoDB schema & atomic transactions, AWS SAM template, API contract adapters, security remediations, and full-stack unification.
+- **Roshan (`ROSHAN987274`)** — Main React frontend, Public/Auth/Citizen portals, design system, multilingual i18n, and AI assistant UI.
+- **Raj (`rajmanan133-creator`)** — Coordinator Portal, dispatch console, Recharts analytics, interactive emergency map, alerts, and escalations.
+- **Hector (`joewalker0360`)** — Volunteer Portal (dashboard, privacy-locked offer acceptance, mission status progression, availability, profile, and history).
+
+---
+
+## Known Limitations
+
+- AWS SAM stack (`backend/template.yaml`) is not yet deployed to AWS.
+- Read/update/admin/notification/upload endpoints listed above remain unimplemented in `backend/`.
+- `ResQLinkUserPool` in `backend/template.yaml` does not yet declare custom schema attributes (`custom:role`, `custom:preferred_language`, `custom:status`, `custom:locality`).
+- `backend/src/app.py` currently uses permissive CORS (`*`) and `DEBUG` print logging — tighten before production deployment.
+- Remote LLM/voice transcription (`assistantService.js`) is disabled client-side until a server-side proxy is added.

@@ -1,0 +1,444 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ResQLink Emergency Response Backend
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 60
+    MemorySize: 256
+    Architectures:
+      - x86_64
+
+Resources:
+
+  # ==========================================
+  # COGNITO AUTHENTICATION
+  # ==========================================
+
+  ResQLinkUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: ResQLink-Users
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+
+  ResQLinkUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: ResQLink-Web-Client
+      UserPoolId: !Ref ResQLinkUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+
+  CoordinatorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: coordinator
+      Description: Authorized ResQLink emergency coordinators
+      UserPoolId: !Ref ResQLinkUserPool
+
+  # ==========================================
+  # API GATEWAY
+  # ==========================================
+
+  ResQLinkApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: dev
+
+      Cors:
+        AllowMethods: "'GET,POST,PATCH,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt ResQLinkUserPool.Arn
+            Identity:
+              Header: Authorization
+
+  # ==========================================
+  # EMERGENCY REPORTING
+  # ==========================================
+
+  EmergencyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src.app.lambda_handler
+
+      Environment:
+        Variables:
+          EMERGENCIES_TABLE: !Ref ResQLinkEmergenciesTable
+          VOLUNTEERS_TABLE: !Ref ResQLinkVolunteersTable
+          ASSIGNMENTS_TABLE: !Ref ResQLinkAssignmentsTable
+          DYNAMODB_ENDPOINT_URL: ""
+
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ResQLinkEmergenciesTable.Arn
+
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${ResQLinkVolunteersTable.Arn}/index/AvailabilityIndex"
+
+      Events:
+        CreateEmergency:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /emergencies
+            Method: post
+
+  # ==========================================
+  # VOLUNTEER REGISTRATION
+  # ==========================================
+
+  VolunteerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src.app.volunteer_handler
+
+      Environment:
+        Variables:
+          VOLUNTEERS_TABLE: !Ref ResQLinkVolunteersTable
+          DYNAMODB_ENDPOINT_URL: ""
+
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ResQLinkVolunteersTable.Arn
+
+      Events:
+        RegisterVolunteer:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /volunteers
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ==========================================
+  # COORDINATOR APIs
+  # ==========================================
+
+  CoordinatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src.app.coordinator_handler
+
+      Environment:
+        Variables:
+          VOLUNTEERS_TABLE: !Ref ResQLinkVolunteersTable
+          EMERGENCIES_TABLE: !Ref ResQLinkEmergenciesTable
+          ASSIGNMENTS_TABLE: !Ref ResQLinkAssignmentsTable
+          DYNAMODB_ENDPOINT_URL: ""
+
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+
+            # Volunteer lookup, approval and availability updates
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+              Resource: !GetAtt ResQLinkVolunteersTable.Arn
+
+            # Emergency lookup and assignment status update
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt ResQLinkEmergenciesTable.Arn
+
+            # Create assignment records
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ResQLinkAssignmentsTable.Arn
+
+      Events:
+
+        ListPendingVolunteers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /coordinator/volunteers/pending
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+        ApproveVolunteer:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /coordinator/volunteers/{volunteerId}/approve
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+        UpdateVolunteerAvailability:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /coordinator/volunteers/{volunteerId}/availability
+            Method: patch
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+        CreateAssignment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /coordinator/emergencies/{emergencyId}/assign
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ==========================================
+  # VOLUNTEER ASSIGNMENT RESPONSES
+  # ==========================================
+
+  VolunteerAssignmentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src.app.volunteer_assignment_handler
+
+      Environment:
+        Variables:
+          VOLUNTEERS_TABLE: !Ref ResQLinkVolunteersTable
+          EMERGENCIES_TABLE: !Ref ResQLinkEmergenciesTable
+          ASSIGNMENTS_TABLE: !Ref ResQLinkAssignmentsTable
+          DYNAMODB_ENDPOINT_URL: ""
+
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+
+            # Retrieve and update assignment
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt ResQLinkAssignmentsTable.Arn
+
+            # Verify volunteer identity and update availability
+            - Effect: Allow
+              Action:
+                - dynamodb:ConditionCheckItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt ResQLinkVolunteersTable.Arn
+
+            # Return emergency to pending after rejection
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt ResQLinkEmergenciesTable.Arn
+
+      Events:
+
+        AcceptAssignment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /volunteer/assignments/{assignmentId}/accept
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+        RejectAssignment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQLinkApi
+            Path: /volunteer/assignments/{assignmentId}/reject
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ==========================================
+  # DYNAMODB - EMERGENCIES
+  # ==========================================
+
+  ResQLinkEmergenciesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ResQLink-Emergencies
+      BillingMode: PAY_PER_REQUEST
+
+      AttributeDefinitions:
+        - AttributeName: emergencyId
+          AttributeType: S
+
+        - AttributeName: status
+          AttributeType: S
+
+        - AttributeName: createdAt
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: emergencyId
+          KeyType: HASH
+
+      GlobalSecondaryIndexes:
+        - IndexName: StatusCreatedAtIndex
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+
+          Projection:
+            ProjectionType: ALL
+
+  # ==========================================
+  # DYNAMODB - VOLUNTEERS
+  # ==========================================
+
+  ResQLinkVolunteersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ResQLink-Volunteers
+      BillingMode: PAY_PER_REQUEST
+
+      AttributeDefinitions:
+        - AttributeName: volunteerId
+          AttributeType: S
+
+        - AttributeName: availability
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: volunteerId
+          KeyType: HASH
+
+      GlobalSecondaryIndexes:
+        - IndexName: AvailabilityIndex
+          KeySchema:
+            - AttributeName: availability
+              KeyType: HASH
+            - AttributeName: volunteerId
+              KeyType: RANGE
+
+          Projection:
+            ProjectionType: ALL
+
+  # ==========================================
+  # DYNAMODB - ASSIGNMENTS
+  # ==========================================
+
+  ResQLinkAssignmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ResQLink-Assignments
+      BillingMode: PAY_PER_REQUEST
+
+      AttributeDefinitions:
+        - AttributeName: assignmentId
+          AttributeType: S
+
+        - AttributeName: emergencyId
+          AttributeType: S
+
+        - AttributeName: volunteerId
+          AttributeType: S
+
+        - AttributeName: createdAt
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: assignmentId
+          KeyType: HASH
+
+      GlobalSecondaryIndexes:
+
+        - IndexName: EmergencyAssignmentsIndex
+          KeySchema:
+            - AttributeName: emergencyId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+
+          Projection:
+            ProjectionType: ALL
+
+        - IndexName: VolunteerAssignmentsIndex
+          KeySchema:
+            - AttributeName: volunteerId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+
+          Projection:
+            ProjectionType: ALL
+
+# ==========================================
+# CLOUDFORMATION OUTPUTS
+# ==========================================
+
+Outputs:
+
+  EmergencyApiUrl:
+    Description: Emergency reporting API endpoint
+    Value: !Sub "https://${ResQLinkApi}.execute-api.${AWS::Region}.amazonaws.com/dev/emergencies"
+
+  VolunteerApiUrl:
+    Description: Volunteer registration API endpoint
+    Value: !Sub "https://${ResQLinkApi}.execute-api.${AWS::Region}.amazonaws.com/dev/volunteers"
+
+  CoordinatorPendingApiUrl:
+    Description: Pending volunteers endpoint
+    Value: !Sub "https://${ResQLinkApi}.execute-api.${AWS::Region}.amazonaws.com/dev/coordinator/volunteers/pending"
+
+  CoordinatorAssignmentApiUrl:
+    Description: Coordinator assignment endpoint
+    Value: !Sub "https://${ResQLinkApi}.execute-api.${AWS::Region}.amazonaws.com/dev/coordinator/emergencies/{emergencyId}/assign"
+
+  VolunteerAcceptAssignmentApiUrl:
+    Description: Volunteer assignment acceptance endpoint
+    Value: !Sub "https://${ResQLinkApi}.execute-api.${AWS::Region}.amazonaws.com/dev/volunteer/assignments/{assignmentId}/accept"
+
+  VolunteerRejectAssignmentApiUrl:
+    Description: Volunteer assignment rejection endpoint
+    Value: !Sub "https://${ResQLinkApi}.execute-api.${AWS::Region}.amazonaws.com/dev/volunteer/assignments/{assignmentId}/reject"
+
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref ResQLinkUserPool
+
+  CognitoClientId:
+    Description: Cognito App Client ID
+    Value: !Ref ResQLinkUserPoolClient
+
+  EmergenciesTableName:
+    Description: DynamoDB emergencies table
+    Value: !Ref ResQLinkEmergenciesTable
+
+  VolunteersTableName:
+    Description: DynamoDB volunteers table
+    Value: !Ref ResQLinkVolunteersTable
+
+  AssignmentsTableName:
+    Description: DynamoDB assignments table
+    Value: !Ref ResQLinkAssignmentsTable

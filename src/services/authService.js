@@ -16,11 +16,26 @@ import { ACCOUNT_STATUSES, ROLES } from '../utils/constants';
 const region = import.meta.env.VITE_AWS_REGION || '';
 const userPoolId = import.meta.env.VITE_COGNITO_USER_POOL_ID || '';
 const userPoolClientId = import.meta.env.VITE_COGNITO_CLIENT_ID || '';
+const apiUrl = import.meta.env.VITE_API_URL || '';
 
 const hasCognitoConfig = Boolean(region && userPoolId && userPoolClientId);
 
+export function getLiveConfigErrors() {
+  const missing = [];
+  if (!apiUrl) missing.push('VITE_API_URL');
+  if (!region) missing.push('VITE_AWS_REGION');
+  if (!userPoolId) missing.push('VITE_COGNITO_USER_POOL_ID');
+  if (!userPoolClientId) missing.push('VITE_COGNITO_CLIENT_ID');
+  return missing;
+}
+
+export const isExplicitMockMode = import.meta.env.VITE_USE_MOCKS === 'true';
+
+// Never silently fall back to mock mode when VITE_USE_MOCKS is explicitly 'false'.
 export const isMockAuthMode =
-  import.meta.env.VITE_USE_MOCKS === 'true' || !hasCognitoConfig;
+  import.meta.env.VITE_USE_MOCKS === 'false'
+    ? false
+    : isExplicitMockMode || !hasCognitoConfig;
 
 let amplifyConfigured = false;
 

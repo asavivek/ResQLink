@@ -54,6 +54,15 @@ export const api = axios.create({
 
 api.interceptors.request.use(
   async (config) => {
+    if (import.meta.env.VITE_USE_MOCKS === 'false' && !import.meta.env.VITE_API_URL) {
+      return Promise.reject({
+        status: 0,
+        code: 'CONFIG_ERROR',
+        message:
+          'ResQLink API is not configured. Set VITE_API_URL before using live mode.',
+        details: null,
+      });
+    }
     const token = await tokenProvider();
     if (token) {
       config.headers = config.headers || {};

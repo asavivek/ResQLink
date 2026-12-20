@@ -32,31 +32,22 @@ serializer = TypeSerializer()
 # ============================================================
 
 @lru_cache(maxsize=3)
-def get_dynamodb_resource(endpoint_url, region, access_key, secret_key):
-    print("DYNAMODB DEBUG 1: Creating explicit Boto3 session", flush=True)
-
-    session = boto3.Session(
-        aws_access_key_id=access_key or None,
-        aws_secret_access_key=secret_key or None,
-        region_name=region,
-    )
-
-    print("DYNAMODB DEBUG 2: Boto3 session created", flush=True)
+def get_dynamodb_resource(endpoint_url, region):
+    print("DYNAMODB DEBUG 1: Creating DynamoDB resource", flush=True)
 
     # Explicitly typed so static analysis does not infer a narrower type
     # from the initial literal. See get_dynamodb_client() for details.
     kwargs: dict[str, Any] = {
+        "region_name": region,
         "config": DYNAMODB_CONFIG,
     }
 
     if endpoint_url:
         kwargs["endpoint_url"] = endpoint_url
 
-    print("DYNAMODB DEBUG 3: Creating DynamoDB resource", flush=True)
+    resource = boto3.resource("dynamodb", **kwargs)
 
-    resource = session.resource("dynamodb", **kwargs)
-
-    print("DYNAMODB DEBUG 4: DynamoDB resource created", flush=True)
+    print("DYNAMODB DEBUG 2: DynamoDB resource created", flush=True)
 
     return resource
 
@@ -66,25 +57,19 @@ def get_dynamodb_client():
     """Return a dedicated low-level DynamoDB client for transactions."""
 
     endpoint_url = os.environ.get("DYNAMODB_ENDPOINT_URL")
-    region = os.environ.get("AWS_DEFAULT_REGION", "ap-south-1")
-    access_key = os.environ.get("AWS_ACCESS_KEY_ID")
-    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")
-
-    session = boto3.Session(
-        aws_access_key_id=access_key or None,
-        aws_secret_access_key=secret_key or None,
-        region_name=region,
+    region = os.environ.get("AWS_REGION") or os.environ.get(
+        "AWS_DEFAULT_REGION", "ap-southeast-2"
     )
 
-    # Explicitly typed: Pylance otherwise infers dict[str, Config] from the
-    # literal below and flags the later `str` assignment and the `**kwargs`
-    # unpacking against session.client()'s typed overload.
-    kwargs: dict[str, Any] = {"config": DYNAMODB_CONFIG}
+    kwargs: dict[str, Any] = {
+        "region_name": region,
+        "config": DYNAMODB_CONFIG,
+    }
 
     if endpoint_url:
         kwargs["endpoint_url"] = endpoint_url
 
-    return session.client("dynamodb", **kwargs)
+    return boto3.client("dynamodb", **kwargs)
 
 
 def get_table(table_environment_variable):
@@ -92,12 +77,9 @@ def get_table(table_environment_variable):
 
     table_name = os.environ.get(table_environment_variable)
     endpoint_url = os.environ.get("DYNAMODB_ENDPOINT_URL")
-    region = os.environ.get("AWS_DEFAULT_REGION", "ap-south-1")
-
-    # Only pass explicit credentials if BOTH are set; otherwise let boto3
-    # fall back to its default credential chain (env, IAM role, etc.).
-    access_key = os.environ.get("AWS_ACCESS_KEY_ID")
-    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")
+    region = os.environ.get("AWS_REGION") or os.environ.get(
+        "AWS_DEFAULT_REGION", "ap-southeast-2"
+    )
 
     print(f"TABLE DEBUG 2: Table = {table_name}", flush=True)
     print(f"TABLE DEBUG 3: Endpoint = {endpoint_url}", flush=True)
@@ -110,12 +92,7 @@ def get_table(table_environment_variable):
 
     print("TABLE DEBUG 5: Initializing resource", flush=True)
 
-    dynamodb = get_dynamodb_resource(
-        endpoint_url,
-        region,
-        access_key,
-        secret_key,
-    )
+    dynamodb = get_dynamodb_resource(endpoint_url, region)
 
     print("TABLE DEBUG 6: Resource initialized", flush=True)
 

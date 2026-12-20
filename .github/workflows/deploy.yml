@@ -32,7 +32,34 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Validate Vite configuration
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_AWS_REGION: ${{ vars.VITE_AWS_REGION }}
+          VITE_COGNITO_USER_POOL_ID: ${{ vars.VITE_COGNITO_USER_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.VITE_COGNITO_CLIENT_ID }}
+          VITE_USE_MOCKS: ${{ vars.VITE_USE_MOCKS }}
+        run: |
+          if [ -z "$VITE_USE_MOCKS" ]; then
+            echo "::error::Missing repository variable VITE_USE_MOCKS. Set it to 'false' for live AWS mode or 'true' for explicit demo mock mode."
+            exit 1
+          fi
+          if [ "$VITE_USE_MOCKS" = "false" ]; then
+            for var in VITE_API_URL VITE_AWS_REGION VITE_COGNITO_USER_POOL_ID VITE_COGNITO_CLIENT_ID; do
+              if [ -z "${!var}" ]; then
+                echo "::error::Missing required repository variable $var for live AWS build (VITE_USE_MOCKS=false)."
+                exit 1
+              fi
+            done
+          fi
+
       - name: Build React application
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_AWS_REGION: ${{ vars.VITE_AWS_REGION }}
+          VITE_COGNITO_USER_POOL_ID: ${{ vars.VITE_COGNITO_USER_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.VITE_COGNITO_CLIENT_ID }}
+          VITE_USE_MOCKS: ${{ vars.VITE_USE_MOCKS }}
         run: npm run build
 
       - name: Add GitHub Pages SPA 404 fallback

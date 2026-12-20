@@ -1,4 +1,5 @@
 
+from decimal import Decimal
 import json
 from botocore.exceptions import ClientError
 
@@ -20,7 +21,7 @@ from src.services.coordinator_service import (
     respond_to_assignment,
 )
 
-from src.services.auth_service import is_coordinator
+from src.services.auth_service import get_jwt_claims, is_coordinator
 
 
 # ==========================================
@@ -39,11 +40,17 @@ HEADERS = {
 # COMMON RESPONSE
 # ==========================================
 
+def _json_default(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def response(status_code, data):
     return {
         "statusCode": status_code,
         "headers": HEADERS,
-        "body": json.dumps(data),
+        "body": json.dumps(data, default=_json_default),
     }
 
 
@@ -84,8 +91,47 @@ def sanitize_volunteer(volunteer):
 # EMERGENCY REPORTING
 # ==========================================
 
+def get_http_method(event):
+    if not isinstance(event, dict):
+        return "POST"
+    method = (
+        event.get("httpMethod")
+        or event.get("requestContext", {}).get("http", {}).get("method")
+        or "POST"
+    )
+    return str(method).upper()
+
+
+def get_http_path(event):
+    if not isinstance(event, dict):
+        return ""
+    return (
+        event.get("path")
+        or event.get("rawPath")
+        or event.get("requestContext", {}).get("http", {}).get("path")
+        or ""
+    )
+
+
 def lambda_handler(event, context):
     print("DEBUG 1: Lambda handler started", flush=True)
+
+    method = get_http_method(event)
+    if method == "OPTIONS":
+        return response(200, {"ok": True})
+
+    if method == "GET":
+        try:
+            from src.services.dynamodb_service import get_table, paginate
+            table = get_table("EMERGENCIES_TABLE")
+            items = paginate(table.scan)
+            return response(200, {"emergencies": items})
+        except Exception as error:
+            print(
+                f"DEBUG GET EMERGENCIES ERROR: {type(error).__name__}: {error}",
+                flush=True,
+            )
+            return response(500, {"error": "Internal server error"})
 
     try:
         print("DEBUG 2: Parsing request body", flush=True)
@@ -142,13 +188,11 @@ def lambda_handler(event, context):
 # ==========================================
 
 def volunteer_handler(event, context):
-    try:
-        authorizer = (
-            event.get("requestContext", {})
-            .get("authorizer", {})
-        )
+    if get_http_method(event) == "OPTIONS":
+        return response(200, {"ok": True})
 
-        claims = authorizer.get("claims", {})
+    try:
+        claims = get_jwt_claims(event)
         cognito_sub = claims.get("sub")
 
         if not cognito_sub:
@@ -175,6 +219,13 @@ def volunteer_handler(event, context):
     except (ValueError, TypeError, json.JSONDecodeError) as error:
         return response(400, {"error": str(error)})
 
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        if code == "ConditionalCheckFailedException":
+            return response(409, {"error": "Volunteer already exists"})
+        print(f"VOLUNTEER DYNAMODB ERROR: {repr(error)}", flush=True)
+        return response(500, {"error": "Internal server error"})
+
     except Exception as error:
         print(f"VOLUNTEER ERROR: {repr(error)}", flush=True)
         return response(500, {"error": "Internal server error"})
@@ -185,11 +236,14 @@ def volunteer_handler(event, context):
 # ==========================================
 
 def coordinator_handler(event, context):
+    http_method = get_http_method(event)
+    if http_method == "OPTIONS":
+        return response(200, {"ok": True})
+
     if not is_coordinator(event):
         return response(403, {"error": "Coordinator access required"})
 
-    http_method = event.get("httpMethod", "").upper()
-    path = event.get("path", "")
+    path = get_http_path(event)
     path_parameters = event.get("pathParameters") or {}
 
     try:
@@ -314,12 +368,11 @@ def coordinator_handler(event, context):
 # ==========================================
 
 def volunteer_assignment_handler(event, context):
-    authorizer = (
-        event.get("requestContext", {})
-        .get("authorizer", {})
-    )
+    http_method = get_http_method(event)
+    if http_method == "OPTIONS":
+        return response(200, {"ok": True})
 
-    claims = authorizer.get("claims", {})
+    claims = get_jwt_claims(event)
     cognito_sub = claims.get("sub")
 
     if not cognito_sub:
@@ -327,8 +380,7 @@ def volunteer_assignment_handler(event, context):
             "error": "Authentication required"
         })
 
-    http_method = event.get("httpMethod", "").upper()
-    path = event.get("path", "")
+    path = get_http_path(event)
     path_parameters = event.get("pathParameters") or {}
 
     assignment_id = path_parameters.get("assignmentId")

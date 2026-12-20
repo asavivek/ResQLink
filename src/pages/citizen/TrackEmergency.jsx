@@ -339,7 +339,12 @@ export function TrackEmergency() {
               {/* Right 5 cols: Map, Assigned Volunteer, Coordinator Contact */}
               <div className="space-y-6 lg:col-span-5">
                 <EmergencyMap
-                  coordinates={data.coordinates}
+                  coordinates={
+                    data.coordinates ||
+                    (typeof data.latitude === 'number' && typeof data.longitude === 'number'
+                      ? { lat: data.latitude, lng: data.longitude }
+                      : null)
+                  }
                   locality={data.locality}
                   address={data.address}
                   category={data.category}

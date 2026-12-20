@@ -4,22 +4,29 @@ import { formatDateTime } from '../../utils/formatters';
 
 export function EmergencyTimeline({ currentStatus, timeline = [] }) {
   const { t } = useTranslation();
+  const normalizedCurrent =
+    String(currentStatus || '').trim().toUpperCase() === 'PENDING'
+      ? 'SUBMITTED'
+      : String(currentStatus || '').trim().toUpperCase();
+
   const historyByStatus = new Map();
   for (const entry of timeline) {
-    historyByStatus.set(entry.status, entry);
+    const raw = String(entry?.status || '').trim().toUpperCase();
+    const key = raw === 'PENDING' ? 'SUBMITTED' : raw;
+    historyByStatus.set(key, entry);
   }
 
   const orderedBaseCodes = EMERGENCY_STATUSES.filter((s) => s.code !== 'ESCALATED').map(
     (s) => s.code
   );
-  const currentBaseIndex = orderedBaseCodes.indexOf(currentStatus);
+  const currentBaseIndex = orderedBaseCodes.indexOf(normalizedCurrent);
 
   return (
     <ol aria-label="Emergency status timeline" className="relative space-y-0 border-l-2 border-border pl-5 ml-2">
       {EMERGENCY_STATUSES.map((statusDef) => {
         const recorded = historyByStatus.get(statusDef.code);
         const isEscalatedNode = statusDef.code === 'ESCALATED';
-        const isCurrent = currentStatus === statusDef.code;
+        const isCurrent = normalizedCurrent === statusDef.code;
 
         let state = 'UPCOMING';
         if (isCurrent) {

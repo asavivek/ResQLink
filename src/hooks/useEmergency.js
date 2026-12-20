@@ -35,12 +35,20 @@ export function useEmergency({
 
     try {
       if (emergencyId) {
-        const [record, history] = await Promise.all([
+        const [recordResult, historyResult] = await Promise.allSettled([
           emergencyService.getMine(user, emergencyId),
           emergencyService.getMyTimeline(user, emergencyId),
         ]);
+        if (recordResult.status === 'rejected') {
+          throw recordResult.reason;
+        }
+        const record = recordResult.value;
+        const history =
+          historyResult.status === 'fulfilled' && Array.isArray(historyResult.value)
+            ? historyResult.value
+            : [];
         setData(record);
-        setTimeline(Array.isArray(history) ? history : []);
+        setTimeline(history);
         setLastCheckedAt(new Date().toISOString());
         return record;
       }

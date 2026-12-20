@@ -45,7 +45,7 @@ export function TrackEmergency() {
 
   const handleLookupSubmit = (event) => {
     event.preventDefault();
-    const cleaned = lookupId.trim().toUpperCase();
+    const cleaned = lookupId.trim();
     if (!cleaned) return;
     navigate(`/citizen/track/${encodeURIComponent(cleaned)}`);
   };
@@ -85,7 +85,7 @@ export function TrackEmergency() {
                 hint="Example: RSQ1042"
                 value={lookupId}
                 onChange={(e) => setLookupId(e.target.value)}
-                inputClassName="font-mono uppercase"
+                inputClassName="font-mono"
               />
             </div>
             <Button type="submit" variant="navy">
@@ -101,6 +101,10 @@ export function TrackEmergency() {
               <div className="mt-3">
                 <Loader label="Loading your requests..." />
               </div>
+            ) : error ? (
+              <p role="alert" className="mt-2 text-16 text-signal-critical-text">
+                {error?.message || 'Could not load your emergency requests. Please try again.'}
+              </p>
             ) : requests.length > 0 ? (
               <ul className="mt-3 divide-y divide-border border-t border-border">
                 {requests.map((req) => (
